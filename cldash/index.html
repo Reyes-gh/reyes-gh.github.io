@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Monitor de Uso - Claude Team</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
+  <div class="max-w-6xl mx-auto px-4 py-8">
+    <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-8">
+      <div>
+        <div class="flex items-center gap-3">
+          <h1 class="text-2xl font-bold tracking-tight text-white">Consumo Claude Team</h1>
+          <span id="statusBadge" class="text-xs px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700">
+            Conectando...
+          </span>
+        </div>
+        <p class="text-sm text-slate-400 mt-1">Actualización automática en cada último mensaje enviado</p>
+      </div>
+
+      <button
+        onclick="fetchData()"
+        class="bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-medium px-4 py-2 rounded-lg border border-slate-700 transition flex items-center gap-2 self-start md:self-auto"
+      >
+        <span>↻</span> Refrescar
+      </button>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <div class="text-xs uppercase tracking-wider text-slate-400">Cuentas Activas</div>
+        <div id="statUsers" class="text-3xl font-bold text-white mt-1">0</div>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <div class="text-xs uppercase tracking-wider text-slate-400">Media Uso 5h</div>
+        <div id="statAvg5h" class="text-3xl font-bold text-amber-400 mt-1">0%</div>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <div class="text-xs uppercase tracking-wider text-slate-400">En Alerta (&ge; 80%)</div>
+        <div id="statAlerts" class="text-3xl font-bold text-rose-400 mt-1">0</div>
+      </div>
+    </div>
+
+    <div class="flex flex-col sm:flex-row justify-between gap-3 mb-4">
+      <input
+        id="searchInput"
+        type="text"
+        oninput="renderTable()"
+        placeholder="Filtrar por correo..."
+        class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 w-full sm:w-72 focus:outline-none focus:border-amber-500"
+      />
+      <select
+        id="sortSelect"
+        onchange="renderTable()"
+        class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none"
+      >
+        <option value="5h">Ordenar por: Mayor uso 5h</option>
+        <option value="weekly">Ordenar por: Mayor uso semanal</option>
+        <option value="recent">Ordenar por: Más reciente</option>
+      </select>
+    </div>
+
+    <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-xl">
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="border-b border-slate-800 text-xs uppercase text-slate-400 bg-slate-900/60">
+              <th class="py-3.5 px-4">Correo Corporativo</th>
+              <th class="py-3.5 px-4 w-56">Límite 5 Horas</th>
+              <th class="py-3.5 px-4 w-56">Límite Semanal</th>
+              <th class="py-3.5 px-4 text-right">Último Mensaje</th>
+            </tr>
+          </thead>
+          <tbody id="tableBody" class="divide-y divide-slate-800/70 text-sm">
+            <tr>
+              <td colspan="4" class="py-8 text-center text-slate-500">Cargando métricas...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const WORKER_URL = "https://claude-usage-mcp.soty.workers.dev";
+    let usersData = [];
+
+    function getBarColor(pct) {
+      if (pct >= 85) return "bg-rose-500";
+      if (pct >= 60) return "bg-amber-500";
+      return "bg-emerald-500";
+    }
+
+    function timeAgo(isoString) {
+      if (!isoString) return "-";
+      const diffSec = Math.floor((Date.now() - new Date(isoString).getTime()) / 1000);
+      if (diffSec < 60) return `hace ${diffSec}s`;
+      if (diffSec < 3600) return `hace ${Math.floor(diffSec / 60)}m`;
+      if (diffSec < 86400) return `hace ${Math.floor(diffSec / 3600)}h`;
+      return new Date(isoString).toLocaleDateString("es-ES");
+    }
+
+    async function fetchData() {
+      const badge = document.getElementById("statusBadge");
+      try {
+        const res = await fetch(`${WORKER_URL}/api/usage`);
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        usersData = await res.json();
+        badge.textContent = "En línea";
+        badge.className = "text-xs px-2.5 py-0.5 rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800";
+        updateStats();
+        renderTable();
+      } catch (err) {
+        badge.textContent = "Error de conexión";
+        badge.className = "text-xs px-2.5 py-0.5 rounded-full bg-rose-950 text-rose-400 border border-rose-800";
+        console.error(err);
+      }
+    }
+
+    function updateStats() {
+      document.getElementById("statUsers").textContent = usersData.length;
+      if (usersData.length === 0) {
+        document.getElementById("statAvg5h").textContent = "0%";
+        document.getElementById("statAlerts").textContent = "0";
+        return;
+      }
+      const avg5h = Math.round(usersData.reduce((acc, u) => acc + u.uso_5h, 0) / usersData.length);
+      const alerts = usersData.filter(u => u.uso_5h >= 80 || u.uso_semanal >= 80).length;
+      document.getElementById("statAvg5h").textContent = `${avg5h}%`;
+      document.getElementById("statAlerts").textContent = alerts;
+    }
+
+    function renderTable() {
+      const query = document.getElementById("searchInput").value.toLowerCase();
+      const sortBy = document.getElementById("sortSelect").value;
+      let filtered = usersData.filter(u => u.email.includes(query));
+
+      filtered.sort((a, b) => {
+        if (sortBy === "5h") return b.uso_5h - a.uso_5h;
+        if (sortBy === "weekly") return b.uso_semanal - a.uso_semanal;
+        return new Date(b.updated_at) - new Date(a.updated_at);
+      });
+
+      const tbody = document.getElementById("tableBody");
+      if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="4" class="py-8 text-center text-slate-500">Sin registros todavía. Envía un mensaje en Claude para probar.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(u => `
+        <tr class="hover:bg-slate-800/40 transition">
+          <td class="py-3.5 px-4 font-medium text-slate-200">${u.email}</td>
+          <td class="py-3.5 px-4">
+            <div class="text-xs font-semibold mb-1">${u.uso_5h}%</div>
+            <div class="w-full bg-slate-800 rounded-full h-2 overflow-hidden">
+              <div class="${getBarColor(u.uso_5h)} h-2 rounded-full transition-all" style="width: ${Math.min(u.uso_5h, 100)}%"></div>
+            </div>
+          </td>
+          <td class="py-3.5 px-4">
+            <div class="text-xs font-semibold mb-1">${u.uso_semanal}%</div>
+            <div class="w-full bg-slate-800 rounded-full h-2 overflow-hidden">
+              <div class="${getBarColor(u.uso_semanal)} h-2 rounded-full transition-all" style="width: ${Math.min(u.uso_semanal, 100)}%"></div>
+            </div>
+          </td>
+          <td class="py-3.5 px-4 text-right text-slate-400 text-xs">${timeAgo(u.updated_at)}</td>
+        </tr>
+      `).join("");
+    }
+
+    fetchData();
+    setInterval(fetchData, 15000);
+  </script>
+</body>
+</html>
